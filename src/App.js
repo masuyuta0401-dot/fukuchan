@@ -155,10 +155,63 @@ async function deleteMemoDb(id) {
   await sbFetch(`memos?id=eq.${encodeURIComponent(String(id))}`, { method: "DELETE" });
 }
 
+// ─── 画像アップロード（Supabase Storage） ─────────────────────────
+const MEMO_BUCKET = "memo-images";
+
+function compressImage(file, maxSide = 1400, quality = 0.75) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let { width:w, height:h } = img;
+      const scale = Math.min(1, maxSide / Math.max(w, h));
+      w = Math.round(w*scale); h = Math.round(h*scale);
+      const cv = document.createElement("canvas");
+      cv.width = w; cv.height = h;
+      cv.getContext("2d").drawImage(img, 0, 0, w, h);
+      cv.toBlob(b => b ? resolve(b) : reject(new Error("画像の変換に失敗しました")), "image/jpeg", quality);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("画像を読み込めませんでした")); };
+    img.src = url;
+  });
+}
+
+async function uploadMemoImage(file) {
+  const blob = await compressImage(file);
+  const name = `${Date.now()}_${Math.random().toString(36).slice(2,8)}.jpg`;
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${MEMO_BUCKET}/${name}`, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "image/jpeg",
+      "x-upsert": "true",
+    },
+    body: blob,
+  });
+  if(!res.ok){
+    const t = await res.text().catch(()=> "");
+    throw new Error(`アップロード失敗（${res.status}）${t.slice(0,120)}`);
+  }
+  return `${SUPABASE_URL}/storage/v1/object/public/${MEMO_BUCKET}/${name}`;
+}
+
+async function deleteMemoImage(url) {
+  try {
+    const name = url.split(`/public/${MEMO_BUCKET}/`)[1];
+    if(!name) return;
+    await fetch(`${SUPABASE_URL}/storage/v1/object/${MEMO_BUCKET}/${name}`, {
+      method: "DELETE",
+      headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
+    });
+  } catch {}
+}
+
 async function saveMemoDb(memo) {
   await sbFetch("memos", {
     method: "POST",
-    body: JSON.stringify(memo),
+    body: JSON.stringify({ ...memo, images: memo.images || [] }),
   });
 }
 
@@ -227,7 +280,7 @@ function gasPost(body) {
     .catch(e => console.log("GAS error:", e));
 }
 
-const APP_VERSION = "v5.7";
+const APP_VERSION = "v5.8";
 
 // ─── Storage keys ───────────────────────────────────────────────
 const SK = "bt_records";
@@ -517,6 +570,10 @@ export default function BabyTracker() {
   const memo = memos[0] || { content:"", operator:null, updated_at:null, from_op:null, to_op:null };
   const [memoEditing, setMemoEditing] = useState(false);   // false | "who" | "write"
   const [memoInput, setMemoInput] = useState("");
+  const [memoImgs, setMemoImgs] = useState([]);
+  const [imgUploading, setImgUploading] = useState(false);
+  const [lightbox, setLightbox] = useState(null);
+  const memoFileRef = useRef(null);
   const [memoFrom, setMemoFrom]   = useState(null);
   const [memoTo, setMemoTo]       = useState(null);
   const [memoSaving, setMemoSaving] = useState(false);
@@ -824,26 +881,51 @@ export default function BabyTracker() {
     setMemoInput("");
     setMemoFrom(opRef.current);
     setMemoTo(memo.to_op && memo.to_op!==opRef.current ? memo.to_op : null);
+    setMemoImgs([]);
     setMemoEditing("who");
   };
   const saveMemo = async() => {
     const op = opRef.current;
     const content = memoInput.trim();
-    if(!content){ setMemoEditing(false); return; }
+    if(!content && memoImgs.length===0){ setMemoEditing(false); return; }
     setMemoSaving(true);
     const now = new Date().toISOString();
-    const row = { id:`memo_${Date.now()}`, content, operator: op, updated_at: now, from_op: memoFrom, to_op: memoTo };
+    const row = { id:`memo_${Date.now()}`, content, operator: op, updated_at: now, from_op: memoFrom, to_op: memoTo, images: memoImgs };
     await saveMemoDb(row);
     setMemos(prev=>[row,...prev].slice(0,3));
     setMemoEditing(false);
     setMemoSaving(false);
-    addLog(op, "memo_update", "family", { content, from: memoFrom, to: memoTo });
+    setMemoImgs([]);
+    addLog(op, "memo_update", "family", { content, from: memoFrom, to: memoTo, images: memoImgs.length });
+  };
+
+  const addMemoImages = async (files) => {
+    const list = Array.from(files||[]).filter(f=>f.type.startsWith("image/"));
+    if(!list.length) return;
+    if(memoImgs.length + list.length > 6){ alert("画像は6枚までです"); return; }
+    setImgUploading(true);
+    try {
+      for(const f of list){
+        const url = await uploadMemoImage(f);
+        setMemoImgs(prev=>[...prev, url]);
+      }
+    } catch(e){
+      alert("画像を追加できませんでした\n" + (e&&e.message?e.message:e));
+    } finally {
+      setImgUploading(false);
+      if(memoFileRef.current) memoFileRef.current.value = "";
+    }
+  };
+  const removeMemoImage = (url) => {
+    setMemoImgs(prev=>prev.filter(u=>u!==url));
+    deleteMemoImage(url);
   };
 
   const delMemo = async(m) => {
     if(!confirm("このメモを削除しますか？")) return;
     setMemos(prev=>prev.filter(x=>x.id!==m.id));
     await deleteMemoDb(m.id);
+    (m.images||[]).forEach(u=>deleteMemoImage(u));
     setMemos(await loadMemos());
     addLog(opRef.current, "memo_delete", String(m.id), { content: m.content, from: m.from_op, to: m.to_op });
   };
@@ -1022,8 +1104,28 @@ export default function BabyTracker() {
                   <textarea value={memoInput} onChange={e=>setMemoInput(e.target.value)} rows={wide?10:6}
                     placeholder={`${memoTo}へ\n例：17時にミルク120ml済み\nうんち少なめ、機嫌よし\n次は20時ごろミルク`}
                     style={{...st.input,resize:"vertical",fontSize:wide?17:15,lineHeight:1.6}} autoFocus/>
+                  <input ref={memoFileRef} type="file" accept="image/*" multiple
+                    onChange={e=>addMemoImages(e.target.files)} style={{display:"none"}}/>
+                  <button onClick={()=>memoFileRef.current&&memoFileRef.current.click()} disabled={imgUploading}
+                    style={{...st.memoEditBtn,alignSelf:"flex-start",fontSize:wide?15:13,padding:wide?"10px 20px":"8px 16px",
+                      opacity:imgUploading?.5:1}}>
+                    {imgUploading?"アップロード中...":"📷 画像を追加"}
+                  </button>
+                  {memoImgs.length>0&&(
+                    <div style={{display:"grid",gridTemplateColumns:wide?"repeat(4,1fr)":"repeat(3,1fr)",gap:8}}>
+                      {memoImgs.map(u=>(
+                        <div key={u} style={{position:"relative"}}>
+                          <img src={u} alt="" style={{width:"100%",aspectRatio:"1",objectFit:"cover",borderRadius:12,display:"block",border:"2px solid #EADFC4"}}/>
+                          <button onClick={()=>removeMemoImage(u)}
+                            style={{position:"absolute",top:-6,right:-6,width:26,height:26,borderRadius:"50%",border:"none",
+                              background:"#E74C3C",color:"white",fontSize:15,fontWeight:900,cursor:"pointer",lineHeight:1,
+                              boxShadow:"0 2px 6px rgba(0,0,0,.25)"}}>×</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div style={{display:"flex",gap:8}}>
-                    <button onClick={saveMemo} disabled={memoSaving} style={{...st.submitBtn,flex:1,background:"#8A6D1F",padding:wide?14:10,fontSize:wide?17:15}}>{memoSaving?"保存中...":"保存する"}</button>
+                    <button onClick={saveMemo} disabled={memoSaving||imgUploading} style={{...st.submitBtn,flex:1,background:"#8A6D1F",padding:wide?14:10,fontSize:wide?17:15,opacity:(memoSaving||imgUploading)?.6:1}}>{memoSaving?"保存中...":"保存する"}</button>
                     <button onClick={()=>setMemoEditing(false)} style={{...st.cancelBtn,marginTop:0,padding:wide?14:10}}>キャンセル</button>
                   </div>
                 </>
@@ -1041,7 +1143,17 @@ export default function BabyTracker() {
                       style={{border:"none",background:"transparent",color:"#C9B489",cursor:"pointer",
                         fontSize:wide?22:18,lineHeight:1,padding:"2px 4px",fontWeight:700}}>×</button>
                   </div>
-                  <div style={{fontSize:wide?(i===0?20:16):(i===0?15:13),lineHeight:1.7,whiteSpace:"pre-wrap",color:"#2D2D2D"}}>{m.content}</div>
+                  {m.content&&<div style={{fontSize:wide?(i===0?20:16):(i===0?15:13),lineHeight:1.7,whiteSpace:"pre-wrap",color:"#2D2D2D"}}>{m.content}</div>}
+                  {Array.isArray(m.images)&&m.images.length>0&&(
+                    <div style={{display:"grid",gridTemplateColumns:m.images.length===1?"1fr":(wide?"repeat(3,1fr)":"repeat(2,1fr)"),gap:8}}>
+                      {m.images.map(u=>(
+                        <img key={u} src={u} alt="" onClick={()=>setLightbox(u)} loading="lazy"
+                          style={{width:"100%",aspectRatio:m.images.length===1?"auto":"1",maxHeight:m.images.length===1?(wide?360:240):"none",
+                            objectFit:m.images.length===1?"contain":"cover",borderRadius:12,display:"block",cursor:"zoom-in",
+                            background:"#F7F1E0",border:"1.5px solid #EADFC4"}}/>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -1697,6 +1809,16 @@ export default function BabyTracker() {
             </div>
             {operator&&<p style={{margin:0,fontSize:11,color:"#AAA",textAlign:"center"}}>外側をクリックで閉じる</p>}
           </div>
+        </div>
+      )}
+      {lightbox&&(
+        <div onClick={()=>setLightbox(null)}
+          style={{position:"fixed",inset:0,background:"rgba(20,30,40,.92)",zIndex:60,display:"flex",
+            alignItems:"center",justifyContent:"center",padding:16,cursor:"zoom-out"}}>
+          <img src={lightbox} alt="" style={{maxWidth:"100%",maxHeight:"100%",objectFit:"contain",borderRadius:10}}/>
+          <button onClick={()=>setLightbox(null)}
+            style={{position:"absolute",top:16,right:16,width:44,height:44,borderRadius:"50%",border:"none",
+              background:"rgba(255,255,255,.9)",color:"#3A4A55",fontSize:24,fontWeight:900,cursor:"pointer",lineHeight:1}}>×</button>
         </div>
       )}
       {memModal&&(
