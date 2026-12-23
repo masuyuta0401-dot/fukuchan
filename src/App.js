@@ -146,9 +146,14 @@ async function deletePlanDb(id) {
   await sbFetch(`plans?id=eq.${encodeURIComponent(String(id))}`, { method: "DELETE" });
 }
 
+const memoHasBody = (m) => (m.content && m.content.trim()) || (Array.isArray(m.images) && m.images.length > 0);
 async function loadMemos() {
-  const data = await sbFetch("memos?content=neq.&order=updated_at.desc&limit=3", { headers: { "Prefer": "" } });
-  return data || [];
+  const data = await sbFetch("memos?order=updated_at.desc&limit=12", { headers: { "Prefer": "" } });
+  return (data || []).filter(memoHasBody).slice(0, 3);
+}
+async function loadAllMemos() {
+  const data = await sbFetch("memos?order=updated_at.desc&limit=500", { headers: { "Prefer": "" } });
+  return (data || []).filter(memoHasBody);
 }
 
 async function deleteMemoDb(id) {
@@ -280,7 +285,7 @@ function gasPost(body) {
     .catch(e => console.log("GAS error:", e));
 }
 
-const APP_VERSION = "v5.8";
+const APP_VERSION = "v6.0";
 
 // ─── Storage keys ───────────────────────────────────────────────
 const SK = "bt_records";
@@ -290,6 +295,10 @@ const OP_SK = "bt_operator";
 const BF_SK = "bt_bf_timer";
 
 // ─── 操作者 ──────────────────────────────────────────────────────
+const WEAN_FOODS = ["おかゆ","にんじん","かぼちゃ","じゃがいも","さつまいも","ほうれん草","豆腐","しらす","バナナ","りんご"];
+const WEAN_AMOUNTS = ["小さじ1","小さじ2","小さじ3","大さじ1","大さじ2","少し","半分","完食"];
+const VACCINES = ["ロタウイルス","B型肝炎","五種混合","小児用肺炎球菌","BCG","MR（麻しん風しん）","水痘","おたふくかぜ","日本脳炎","インフルエンザ","ヒブ","四種混合"];
+
 const PLAN_OWNERS = [
   { label:"パパ",  emoji:"👨", color:"#4A90D9" },
   { label:"ママ",  emoji:"👩", color:"#F08080" },
@@ -557,6 +566,16 @@ export default function BabyTracker() {
   const [justDone, setJustDone] = useState(null);
   const [alerts, setAlerts]     = useState({});
   const [otherModal, setOtherModal] = useState(false);
+  const [allMemos, setAllMemos] = useState([]);
+  const [allMemosLoading, setAllMemosLoading] = useState(false);
+  const [weanModal, setWeanModal] = useState(false);
+  const [weanRows, setWeanRows] = useState([{ food:"", amount:"" }]);
+  const [weanNote, setWeanNote] = useState("");
+  const [vacModal, setVacModal] = useState(false);
+  const [vacSel, setVacSel] = useState([]);
+  const [vacOther, setVacOther] = useState("");
+  const [vacNote, setVacNote] = useState("");
+  const [vacDate, setVacDate] = useState("");
   const [otherText,  setOtherText]  = useState("");
 
   // 操作者
@@ -705,6 +724,13 @@ export default function BabyTracker() {
 
   const handleTap = (item) => {
     if(item.key==="other") { setOtherModal(true); setOtherText(""); return; }
+    if(item.key==="weaning") { setWeanRows([{ food:"", amount:"" }]); setWeanNote(""); setWeanModal(true); return; }
+    if(item.key==="vaccine") {
+      const d = new Date(); const p=(n)=>String(n).padStart(2,"0");
+      setVacSel([]); setVacOther(""); setVacNote("");
+      setVacDate(`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`);
+      setVacModal(true); return;
+    }
     if(item.key==="breastfeed") {
       if(bfTimer){ setBfSide(bfTimer.side); setBfModal("timer"); return; }
       setBfSide(null); setBfMin(10); setBfModal("side"); return;
@@ -720,6 +746,57 @@ export default function BabyTracker() {
   };
 
   const confirmMl = (ml) => { addRecord(mlModal.key,{ml}); setMlModal(null); };
+
+  // 離乳食：何をどれくらい
+  const confirmWean = () => {
+    const parts = weanRows
+      .map(r=>({ food:r.food.trim(), amount:r.amount.trim() }))
+      .filter(r=>r.food || r.amount)
+      .map(r=> r.food && r.amount ? `${r.food} ${r.amount}` : (r.food || r.amount));
+    let note = parts.join("、");
+    if(weanNote.trim()) note = note ? `${note}\n${weanNote.trim()}` : weanNote.trim();
+    addRecord("weaning", note ? { note } : {});
+    setWeanModal(false);
+  };
+  const weanPickFood = (name) => {
+    setWeanRows(prev=>{
+      const i = prev.findIndex(r=>!r.food.trim());
+      if(i>=0) return prev.map((r,j)=> j===i ? { ...r, food:name } : r);
+      return [...prev, { food:name, amount:"" }];
+    });
+  };
+
+  // 予防接種：複数選択
+  const toggleVac = (name) => setVacSel(prev=> prev.includes(name) ? prev.filter(x=>x!==name) : [...prev, name]);
+  const addVacOther = () => {
+    const name = vacOther.trim();
+    if(!name) return;
+    setVacSel(prev=> prev.includes(name) ? prev : [...prev, name]);
+    setVacOther("");
+  };
+  const confirmVac = () => {
+    const names = [...vacSel];
+    if(vacOther.trim() && !names.includes(vacOther.trim())) names.push(vacOther.trim());
+    let note = names.join("、");
+    if(vacNote.trim()) note = note ? `${note}\n${vacNote.trim()}` : vacNote.trim();
+    let ts = Date.now();
+    if(vacDate){
+      const now = new Date();
+      const d = new Date(`${vacDate}T00:00:00`);
+      d.setHours(now.getHours(), now.getMinutes(), 0, 0);
+      if(!isNaN(d.getTime())) ts = d.getTime();
+    }
+    addRecord("vaccine", note ? { note } : {}, ts);
+    setVacModal(false);
+  };
+
+  // 引き継ぎメモ：過去ぶんをすべて見る
+  const openAllMemos = async () => {
+    setView("memos");
+    setAllMemosLoading(true);
+    setAllMemos(await loadAllMemos());
+    setAllMemosLoading(false);
+  };
   const toLocalInput = (ms) => {
     if(!ms) return "";
     const d = new Date(ms);
@@ -924,6 +1001,7 @@ export default function BabyTracker() {
   const delMemo = async(m) => {
     if(!confirm("このメモを削除しますか？")) return;
     setMemos(prev=>prev.filter(x=>x.id!==m.id));
+    setAllMemos(prev=>prev.filter(x=>x.id!==m.id));
     await deleteMemoDb(m.id);
     (m.images||[]).forEach(u=>deleteMemoImage(u));
     setMemos(await loadMemos());
@@ -1156,6 +1234,12 @@ export default function BabyTracker() {
                   )}
                 </div>
               ))}
+              {!memoEditing&&memos.length>0&&(
+                <button onClick={openAllMemos}
+                  style={{...st.memoEditBtn,alignSelf:"center",fontSize:wide?15:13,padding:wide?"10px 24px":"8px 18px"}}>
+                  過去のメモをすべて見る →
+                </button>
+              )}
             </div>
             <div style={wide?{display:"grid",gridTemplateColumns:"1fr 1fr",gap:16,alignItems:"stretch",flexShrink:0,order:1}:{display:"flex",flexDirection:"column",gap:14,order:1}}>
             {/* 今日のまとめ */}
@@ -1293,6 +1377,43 @@ export default function BabyTracker() {
           </div>
           </div>
         )}
+        {view==="memos"&&(
+          <div style={st.section}>
+            <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
+              <button onClick={()=>setView("home")} style={{...st.memoEditBtn,fontSize:wide?15:13,padding:wide?"10px 20px":"8px 16px"}}>← もどる</button>
+              <h2 style={{...st.secTitle,color:"#8A6D1F"}}>📝 引き継ぎメモ（すべて）</h2>
+              {!allMemosLoading&&<span style={{fontSize:wide?14:12,color:"#9BACB8",fontWeight:700}}>{allMemos.length}件</span>}
+            </div>
+            {allMemosLoading&&<p style={st.empty}>読み込み中...</p>}
+            {!allMemosLoading&&allMemos.length===0&&<p style={st.empty}>メモはまだありません</p>}
+            <div style={wide?{columns:2,columnGap:20}:{display:"flex",flexDirection:"column",gap:12}}>
+              {allMemos.map(m=>(
+                <div key={m.id} style={{background:"white",borderLeft:"7px solid #E8C860",borderRadius:16,padding:wide?18:14,
+                  boxShadow:"0 4px 14px rgba(230,180,80,.18)",display:"flex",flexDirection:"column",gap:8,
+                  breakInside:"avoid",marginBottom:wide?16:0}}>
+                  <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                    <OpTag label={m.from_op}/> <span style={{color:"#999"}}>→</span> <OpTag label={m.to_op}/>
+                    <span style={{marginLeft:"auto",fontSize:wide?14:11,color:"#888",fontWeight:600}}>{fmtDateTime(m.updated_at)}</span>
+                    <button onClick={()=>delMemo(m)} title="このメモを削除"
+                      style={{border:"none",background:"transparent",color:"#C9B489",cursor:"pointer",
+                        fontSize:wide?22:18,lineHeight:1,padding:"2px 4px",fontWeight:700}}>×</button>
+                  </div>
+                  {m.content&&<div style={{fontSize:wide?17:14,lineHeight:1.7,whiteSpace:"pre-wrap",color:"#2D2D2D"}}>{m.content}</div>}
+                  {Array.isArray(m.images)&&m.images.length>0&&(
+                    <div style={{display:"grid",gridTemplateColumns:m.images.length===1?"1fr":"repeat(3,1fr)",gap:8}}>
+                      {m.images.map(u=>(
+                        <img key={u} src={u} alt="" onClick={()=>setLightbox(u)} loading="lazy"
+                          style={{width:"100%",aspectRatio:m.images.length===1?"auto":"1",maxHeight:m.images.length===1?(wide?320:220):"none",
+                            objectFit:m.images.length===1?"contain":"cover",borderRadius:12,display:"block",cursor:"zoom-in",
+                            background:"#F7F1E0",border:"1.5px solid #EADFC4"}}/>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {view==="history"&&(
           <div style={st.section}>
             <h2 style={st.secTitle}>記録履歴</h2>
@@ -1312,7 +1433,7 @@ export default function BabyTracker() {
                             {item.ml!=null&&<span style={st.badge}>{item.ml}ml</span>}
                             {item.value!=null&&<span style={st.badge}>{item.value}{item.unit}</span>}
                           </span>
-                          {item.note&&<span style={{fontSize:12,color:"#888"}}>{item.note}</span>}
+                          {item.note&&<span style={{fontSize:wide?14:12,color:"#888",whiteSpace:"pre-wrap",wordBreak:"break-word"}}>{item.note}</span>}
                         </div>
                         <div style={st.rowRight}>
                           <span style={st.rowTime}>{fmt(item.timestamp)}</span>
@@ -2037,6 +2158,79 @@ export default function BabyTracker() {
           </div>
         </div>
       )}
+      {weanModal&&(
+        <div style={ovl} onClick={()=>setWeanModal(false)}>
+          <div style={{...mdl,gap:12}} onClick={e=>e.stopPropagation()}>
+            <div style={{...mTitle,color:"#5FA85F"}}>🥄 離乳食 — 何をどれくらい？</div>
+            <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+              {WEAN_FOODS.map(f=>(
+                <button key={f} onClick={()=>weanPickFood(f)}
+                  style={{...st.chipBtn,borderColor:"#A8D8A8",color:"#4E8E4E",fontSize:wide?14:12}}>{f}</button>
+              ))}
+            </div>
+            <datalist id="fk-wean-amounts">{WEAN_AMOUNTS.map(a=><option key={a} value={a}/>)}</datalist>
+            {weanRows.map((r,i)=>(
+              <div key={i} style={{display:"grid",gridTemplateColumns:"1.3fr 1fr auto",gap:8,alignItems:"center"}}>
+                <input value={r.food} placeholder="食材（例：おかゆ）"
+                  onChange={e=>setWeanRows(prev=>prev.map((x,j)=>j===i?{...x,food:e.target.value}:x))}
+                  style={{...st.input,fontSize:wide?17:15}}/>
+                <input value={r.amount} placeholder="量（例：小さじ2）" list="fk-wean-amounts"
+                  onChange={e=>setWeanRows(prev=>prev.map((x,j)=>j===i?{...x,amount:e.target.value}:x))}
+                  style={{...st.input,fontSize:wide?17:15}}/>
+                <button onClick={()=>setWeanRows(prev=>prev.length>1?prev.filter((_,j)=>j!==i):[{food:"",amount:""}])}
+                  title="この行を消す"
+                  style={{border:"none",background:"transparent",color:"#C5D3DC",fontSize:22,fontWeight:900,cursor:"pointer",padding:"0 4px"}}>×</button>
+              </div>
+            ))}
+            <button onClick={()=>setWeanRows(prev=>[...prev,{food:"",amount:""}])}
+              style={{...st.memoEditBtn,alignSelf:"flex-start",color:"#4E8E4E",borderColor:"#CFE8CF",fontSize:wide?14:12,padding:wide?"9px 18px":"7px 14px"}}>＋ 食材を追加</button>
+            <label style={st.inputLabel}>メモ（任意）</label>
+            <textarea rows={2} value={weanNote} onChange={e=>setWeanNote(e.target.value)}
+              placeholder="例：にんじんは嫌がった。機嫌よく完食" style={{...st.input,fontSize:wide?16:14,resize:"vertical",lineHeight:1.6}}/>
+            <button onClick={confirmWean} style={{...st.submitBtn,background:"#6FB96F",fontSize:wide?19:16,padding:wide?16:14}}>記録する</button>
+            <button onClick={()=>setWeanModal(false)} style={st.cancelBtn}>キャンセル</button>
+          </div>
+        </div>
+      )}
+      {vacModal&&(
+        <div style={ovl} onClick={()=>setVacModal(false)}>
+          <div style={{...mdl,gap:12}} onClick={e=>e.stopPropagation()}>
+            <div style={{...mTitle,color:"#5A8FD8"}}>💉 予防接種 — 何を打った？</div>
+            <p style={{margin:"-8px 0 0",fontSize:wide?14:12,color:"#9BACB8",textAlign:"center"}}>複数選べます</p>
+            <div style={{display:"grid",gridTemplateColumns:wide?"repeat(3,1fr)":"repeat(2,1fr)",gap:8}}>
+              {[...VACCINES, ...vacSel.filter(v=>!VACCINES.includes(v))].map(v=>{
+                const on = vacSel.includes(v);
+                return (
+                  <button key={v} onClick={()=>toggleVac(v)}
+                    style={{border:"2.5px solid #A8C8F8",borderRadius:14,cursor:"pointer",fontFamily:"inherit",
+                      background:on?"#5A8FD8":"white",color:on?"white":"#4A78B8",borderColor:on?"#5A8FD8":"#A8C8F8",
+                      padding:wide?"12px 6px":"10px 4px",fontSize:wide?15:13,fontWeight:900}}>
+                    {on?"✓ ":""}{v}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{display:"flex",gap:8}}>
+              <input value={vacOther} onChange={e=>setVacOther(e.target.value)}
+                onKeyDown={e=>{ if(e.key==="Enter") addVacOther(); }}
+                placeholder="その他（例：RSウイルス）" style={{...st.input,fontSize:wide?16:14}}/>
+              <button onClick={addVacOther} disabled={!vacOther.trim()}
+                style={{...st.memoEditBtn,color:"#4A78B8",borderColor:"#A8C8F8",whiteSpace:"nowrap",opacity:vacOther.trim()?1:.5}}>追加</button>
+            </div>
+            <label style={st.inputLabel}>接種日</label>
+            <input type="date" value={vacDate} onChange={e=>setVacDate(e.target.value)}
+              style={{...st.input,fontSize:wide?19:16,textAlign:"center",fontWeight:700}}/>
+            <label style={st.inputLabel}>メモ（任意）</label>
+            <textarea rows={2} value={vacNote} onChange={e=>setVacNote(e.target.value)}
+              placeholder="例：2回目。〇〇小児科。次回は4週間後" style={{...st.input,fontSize:wide?16:14,resize:"vertical",lineHeight:1.6}}/>
+            <button onClick={confirmVac} disabled={vacSel.length===0&&!vacOther.trim()}
+              style={{...st.submitBtn,background:"#5A8FD8",fontSize:wide?19:16,padding:wide?16:14,opacity:(vacSel.length===0&&!vacOther.trim())?.5:1}}>
+              {vacSel.length>0?`${vacSel.length}種類を記録する`:"記録する"}
+            </button>
+            <button onClick={()=>setVacModal(false)} style={st.cancelBtn}>キャンセル</button>
+          </div>
+        </div>
+      )}
       {otherModal&&(
         <div style={ovl} onClick={()=>setOtherModal(false)}>
           <div style={{...mdl,gap:14}} onClick={e=>e.stopPropagation()}>
@@ -2114,7 +2308,7 @@ const st = {
 
 const SUMMARY_TABS = [
   { key:"nursing", label:"食事" }, { key:"sleep", label:"睡眠" },
-  { key:"excretion", label:"排泄" }, { key:"health", label:"体温" }, { key:"all", label:"すべて" },
+  { key:"excretion", label:"排泄" }, { key:"health", label:"体温" }, { key:"weight", label:"体重" }, { key:"all", label:"すべて" },
 ];
 const TAB_ITEMS = {
   nursing:   [{ key:"breastfeed", label:"母乳", color:"#F08080", dot:true },{ key:"milk", label:"ミルク", color:"#F4A261", dot:true },{ key:"pumped", label:"搾母乳", color:"#FFB347", dot:true }],
@@ -2276,6 +2470,114 @@ function TempLine({ size, points, color }) {
   );
 }
 
+// ─── 体重の推移グラフ ─────────────────────────────────────────────
+function WeightChart({ records, wide }) {
+  const COLOR = "#3FA982";
+  const pts = records
+    .filter(r=>r.key==="weight")
+    .map(r=>{ const v=parseFloat(r.value); return { t:r.timestamp, g: r.unit==="kg" ? Math.round(v*1000) : Math.round(v) }; })
+    .filter(p=>!isNaN(p.g) && p.g>0)
+    .sort((a,b)=>a.t-b.t);
+  const dTxt = (t)=>{ const d=new Date(t); return `${d.getMonth()+1}/${d.getDate()}`; };
+  const card = { background:"white", borderRadius:20, padding:wide?20:14, boxShadow:"0 4px 14px rgba(120,170,210,.14)" };
+
+  if(pts.length===0){
+    return (
+      <div style={{margin:"12px 14px 20px",...card,textAlign:"center",color:"#AEBBC5",fontWeight:700,padding:40}}>
+        体重の記録がまだありません。記録タブの「⚖️ 体重」から入力するとここにグラフが出ます。
+      </div>
+    );
+  }
+
+  const W = wide?760:360, H = wide?340:250;
+  const padL = wide?64:50, padR = wide?28:18, padT = 28, padB = 36;
+  const innerW = W-padL-padR, innerH = H-padT-padB;
+  const gs = pts.map(p=>p.g);
+  let lo = Math.min(...gs), hi = Math.max(...gs);
+  const span = Math.max(hi-lo, 200);
+  const step = span>4000?1000:span>1600?500:span>800?200:100;
+  lo = Math.floor((lo-step*0.5)/step)*step; hi = Math.ceil((hi+step*0.5)/step)*step;
+  const t0 = pts[0].t, t1 = pts[pts.length-1].t;
+  const X = (t)=> pts.length===1 || t1===t0 ? padL+innerW/2 : padL + (t-t0)/(t1-t0)*innerW;
+  const Y = (g)=> padT + (1-(g-lo)/(hi-lo))*innerH;
+  const ticks = []; for(let v=lo; v<=hi+1; v+=step) ticks.push(v);
+  const labelIdx = new Set();
+  {
+    const gap = wide?58:44;
+    let lastX = Infinity;
+    for(let i=pts.length-1; i>=0; i--){
+      const x = X(pts[i].t);
+      if(lastX - x >= gap){ labelIdx.add(i); lastX = x; }
+    }
+  }
+  const last = pts[pts.length-1], first = pts[0];
+  const days = Math.max(1, Math.round((last.t-first.t)/86400000));
+  const perDay = pts.length>1 ? Math.round((last.g-first.g)/days) : null;
+
+  return (
+    <div style={{margin:"12px 14px 20px",display:"flex",flexDirection:"column",gap:14}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}}>
+        {[
+          { label:"最新", value:`${last.g.toLocaleString()}g`, sub:dTxt(last.t) },
+          { label:"最初から", value: pts.length>1?`${last.g-first.g>=0?"+":""}${(last.g-first.g).toLocaleString()}g`:"–", sub: pts.length>1?`${days}日間`:"" },
+          { label:"1日あたり", value: perDay!==null?`${perDay>=0?"+":""}${perDay}g`:"–", sub: pts.length>1?"平均":"" },
+        ].map(c=>(
+          <div key={c.label} style={{borderRadius:14,padding:wide?"12px 8px":"10px 6px",background:COLOR+"22",display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
+            <span style={{fontSize:wide?13:10,color:"#7A8A95",fontWeight:700}}>{c.label}</span>
+            <span style={{fontSize:wide?24:17,fontWeight:900,color:COLOR}}>{c.value}</span>
+            <span style={{fontSize:wide?12:9,color:"#AEBBC5",fontWeight:700}}>{c.sub}</span>
+          </div>
+        ))}
+      </div>
+      <div style={card}>
+        <svg viewBox={`0 0 ${W} ${H}`} style={{width:"100%",display:"block"}}>
+          {ticks.map(v=>(
+            <g key={v}>
+              <line x1={padL} y1={Y(v)} x2={W-padR} y2={Y(v)} stroke="#EAF2F8" strokeWidth="1"/>
+              <text x={padL-8} y={Y(v)} textAnchor="end" dominantBaseline="central" fontSize={wide?13:11} fill="#9BACB8" fontWeight="700">{v.toLocaleString()}</text>
+            </g>
+          ))}
+          <text x={padL-8} y={12} textAnchor="end" fontSize={wide?12:10} fill="#9BACB8" fontWeight="700">g</text>
+          <line x1={padL} y1={H-padB} x2={W-padR} y2={H-padB} stroke="#DCE9F2" strokeWidth="1.5"/>
+          {pts.length>1&&(
+            <polyline fill="none" stroke={COLOR} strokeWidth={wide?3.5:3} strokeLinejoin="round" strokeLinecap="round"
+              points={pts.map(p=>`${X(p.t)},${Y(p.g)}`).join(" ")}/>
+          )}
+          {pts.map((p,i)=>{
+            const lab = labelIdx.has(i);
+            return (
+              <g key={`${p.t}_${i}`}>
+                <circle cx={X(p.t)} cy={Y(p.g)} r={wide?6:5} fill={COLOR} stroke="white" strokeWidth="2.5"/>
+                {lab&&<text x={X(p.t)} y={Y(p.g)-11} textAnchor="middle" fontSize={wide?13:11} fill="#2E7D62" fontWeight="900">{p.g.toLocaleString()}</text>}
+                {lab&&<text x={X(p.t)} y={H-padB+18} textAnchor="middle" fontSize={wide?12:10} fill="#9BACB8" fontWeight="700">{dTxt(p.t)}</text>}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <div style={{...card,display:"flex",flexDirection:"column",gap:0}}>
+        <div style={{fontSize:wide?16:13,fontWeight:900,color:"#5A6A75",paddingBottom:8}}>測定の記録</div>
+        {[...pts].reverse().map((p,i,arr)=>{
+          const prev = arr[i+1];
+          const diff = prev ? p.g-prev.g : null;
+          const dd = prev ? Math.max(1, Math.round((p.t-prev.t)/86400000)) : null;
+          const d = new Date(p.t);
+          return (
+            <div key={`${p.t}_${i}`} style={{display:"grid",gridTemplateColumns:"1.1fr 1fr 1.4fr",alignItems:"center",padding:wide?"10px 4px":"8px 2px",borderTop:"1px solid #EAF2F8",fontSize:wide?15:13}}>
+              <span style={{fontWeight:700,color:"#7A8A95"}}>{d.getFullYear()}/{d.getMonth()+1}/{d.getDate()}</span>
+              <span style={{fontWeight:900,color:COLOR,textAlign:"right"}}>{p.g.toLocaleString()}g</span>
+              <span style={{textAlign:"right",fontWeight:800,color:diff===null?"#C5D3DC":diff>=0?"#2E7D62":"#E67E22"}}>
+                {diff===null?"–":`${diff>=0?"+":""}${diff.toLocaleString()}g`}
+                {diff!==null&&<span style={{fontSize:wide?12:10,color:"#AEBBC5",fontWeight:700}}>（{dd}日で）</span>}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function SummaryView({ records, sleep, todayCount, todaySleepMs, fmtDur, SLEEP_C, wide, zoom=1 }) {
   const [tab, setTab] = useState("nursing");
   const [mode, setMode] = useState("clock");
@@ -2305,14 +2607,15 @@ function SummaryView({ records, sleep, todayCount, todaySleepMs, fmtDur, SLEEP_C
             cursor:"pointer",fontSize:wide?18:14,padding:wide?"14px 28px":"10px 16px",color:tab===t.key?"#3E8FC7":"#666",fontWeight:tab===t.key?700:400,fontFamily:"inherit"}}>{t.label}</button>
         ))}
       </div>
-      <div style={{display:"flex",margin:"10px 14px 6px",background:"#F0F0F0",borderRadius:20,padding:3}}>
+      {tab==="weight"&&<WeightChart records={records} wide={wide}/>}
+      <div style={{display:tab==="weight"?"none":"flex",margin:"10px 14px 6px",background:"#F0F0F0",borderRadius:20,padding:3}}>
         {[["clock","🕐 1日の時計"],["time","📅 7日タイムライン"]].map(([k,l])=>(
           <button key={k} onClick={()=>setMode(k)} style={{flex:1,padding:"6px 0",border:"none",borderRadius:17,
             background:mode===k?"#3E8FC7":"transparent",color:mode===k?"white":"#555",
             fontWeight:600,fontSize:13,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>
         ))}
       </div>
-      {mode==="time"&&(
+      {tab!=="weight"&&mode==="time"&&(
         <div style={{margin:"0 14px",background:"white",border:"1px solid #E8E8E8",borderRadius:12,overflow:"hidden"}}>
           <div style={{display:"flex",borderBottom:"1px solid #E8E8E8"}}>
             <div style={{width:LEFT_W,flexShrink:0}}/>
@@ -2355,7 +2658,7 @@ function SummaryView({ records, sleep, todayCount, todaySleepMs, fmtDur, SLEEP_C
           </div>
         </div>
       )}
-      {mode==="clock"&&(()=>{
+      {tab!=="weight"&&mode==="clock"&&(()=>{
         const base = new Date(); base.setHours(0,0,0,0);
         const dayStart = base.getTime() + dayOffset*86400000;
         const dayEnd = dayStart + 86400000;
