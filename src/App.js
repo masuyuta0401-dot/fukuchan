@@ -285,7 +285,7 @@ function gasPost(body) {
     .catch(e => console.log("GAS error:", e));
 }
 
-const APP_VERSION = "v6.5";
+const APP_VERSION = "v6.6";
 // 千隼くんの誕生日（年, 月, 日）
 const BIRTHDAY = [2026, 9, 25];
 // 生まれた日を1日目として数える
@@ -1118,9 +1118,9 @@ export default function BabyTracker() {
           ...(wide?{}:{flexDirection:"column",alignItems:"stretch",gap:8})}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}}>
             <span style={{...st.logo,fontSize:wide?34:21,whiteSpace:"nowrap",flexShrink:0,fontFamily:"'Hiragino Maru Gothic ProN','Hiragino Sans','Noto Sans JP',sans-serif"}}>🐥 千隼くん{(()=>{ const a=ageInfo(); return a&&(
-              <span style={{display:"inline-flex",flexDirection:"column",alignItems:"center",lineHeight:1.15,marginLeft:wide?14:7,marginRight:wide?8:4,padding:wide?"5px 18px":"4px 12px",borderRadius:wide?18:999,background:"#FFE066",color:"#6B4E00",textShadow:"none",boxShadow:"0 2px 0 rgba(90,70,0,.22)",fontSize:wide?26:18,fontWeight:900,verticalAlign:"middle",letterSpacing:0}}>
-                <span>{wide?`生後${a.day}日目`:`${a.day}日目`}</span>
-                {wide&&<span style={{fontSize:13,fontWeight:800,color:"#8A6A10"}}>{a.months}ヶ月{a.days}日</span>}
+              <span style={{display:"inline-flex",flexDirection:"column",alignItems:"center",lineHeight:1.15,marginLeft:wide?14:7,marginRight:wide?8:4,padding:wide?"5px 18px":"4px 12px",borderRadius:wide?18:999,background:"white",color:"#2779B5",textShadow:"none",boxShadow:"0 2px 0 rgba(40,100,150,.25)",fontSize:wide?26:18,fontWeight:900,verticalAlign:"middle",letterSpacing:0}}>
+                <span>+{a.day}日目</span>
+                {wide&&<span style={{fontSize:13,fontWeight:800,color:"#6FA9D2"}}>{a.months}ヶ月{a.days}日</span>}
               </span>
             ); })()} <span style={{fontSize:wide?12:10,color:"rgba(255,255,255,.75)",fontWeight:500}}>{APP_VERSION}</span></span>
             {wide?(
