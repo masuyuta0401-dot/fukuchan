@@ -285,7 +285,7 @@ function gasPost(body) {
     .catch(e => console.log("GAS error:", e));
 }
 
-const APP_VERSION = "v6.0";
+const APP_VERSION = "v6.2";
 
 // ─── Storage keys ───────────────────────────────────────────────
 const SK = "bt_records";
@@ -1027,7 +1027,17 @@ export default function BabyTracker() {
 
   const todayCount = (key)=>records.filter(r=>r.key===key&&new Date(r.timestamp).toDateString()===todayStr()).length;
   const lastOf     = (key)=>records.find(r=>r.key===key);
-  const todayMl = records.filter(r=>r.key==="milk"&&new Date(r.timestamp).toDateString()===todayStr()).reduce((a,r)=>a+(r.ml||0),0);
+  const lastFeedTs = records.reduce((m,r)=>(r.key==="breastfeed"||r.key==="pumped")&&r.timestamp>m?r.timestamp:m, 0);
+  const feedSince = lastFeedTs ? timeSince(lastFeedTs) : null;
+  const todayPumpedMl = records.filter(r=>r.key==="pumped"&&new Date(r.timestamp).toDateString()===todayStr()).reduce((a,r)=>a+(r.ml||0),0);
+  const lastWeight = (()=>{
+    const r = records.filter(x=>x.key==="weight").sort((a,b)=>b.timestamp-a.timestamp)[0];
+    if(!r) return null;
+    const v = parseFloat(r.value);
+    if(isNaN(v)) return null;
+    const d = new Date(r.timestamp);
+    return { g: r.unit==="kg" ? Math.round(v*1000) : Math.round(v), date:`${d.getMonth()+1}/${d.getDate()}` };
+  })();
   const todayBfMin = records.filter(r=>r.key==="breastfeed"&&new Date(r.timestamp).toDateString()===todayStr()).reduce((a,r)=>a+(parseFloat(r.value)||0),0);
   const todaySleepMs=sleep.filter(s=>s.end&&new Date(s.start).toDateString()===todayStr()).reduce((a,s)=>a+(s.end-s.start),0);
 
@@ -1247,9 +1257,9 @@ export default function BabyTracker() {
               <div style={{fontSize:wide?18:13,fontWeight:800,color:"#555"}}>📊 今日のまとめ</div>
               <div style={{display:"grid",gridTemplateColumns:wide?"repeat(2,1fr)":"repeat(3,1fr)",gap:wide?10:6,flex:1}}>
                 {[
-                  {label:"ミルク",value:`${todayMl}ml`,sub:`${todayCount("milk")}回`,color:"#F4A261",emoji:"🍼"},
-                  {label:"母乳",value:`${todayCount("breastfeed")}回`,sub:todayBfMin>0?`計${todayBfMin}分`:(lastOf("breastfeed")?timeSince(lastOf("breastfeed").timestamp):"–"),color:"#F08080",emoji:"🤱"},
-                  {label:"睡眠",value:todaySleepMs>0?fmtDur(todaySleepMs):"0分",sub:`${sleep.filter(s=>s.end&&new Date(s.start).toDateString()===todayStr()).length}回`,color:SLEEP_C,emoji:"😴"},
+                  {label:"母乳",value:todayBfMin>0?`${todayCount("breastfeed")}回・${todayBfMin}分`:`${todayCount("breastfeed")}回`,sub:feedSince||"–",color:"#F08080",emoji:"🤱"},
+                  {label:"搾母乳",value:`${todayPumpedMl}ml・${todayCount("pumped")}回`,sub:feedSince||"–",color:"#F2A03D",emoji:"🥛"},
+                  {label:"体重",value:lastWeight?`${lastWeight.g.toLocaleString()}g`:"–",sub:lastWeight?`${lastWeight.date} 測定`:"未記録",color:"#3FA982",emoji:"⚖️"},
                   {label:"おしっこ",value:`${todayCount("pee")+todayCount("pee_poo")}回`,sub:lastOf("pee")||lastOf("pee_poo")?timeSince(Math.max(lastOf("pee")?.timestamp||0,lastOf("pee_poo")?.timestamp||0)):"–",color:"#4ECDC4",emoji:"💧"},
                   {label:"うんち",value:`${todayCount("poo")+todayCount("pee_poo")}回`,sub:lastOf("poo")||lastOf("pee_poo")?timeSince(Math.max(lastOf("poo")?.timestamp||0,lastOf("pee_poo")?.timestamp||0)):"–",color:"#C8A870",emoji:"💩"},
                   {label:"体温",value:lastOf("temp")?`${lastOf("temp").value}℃`:"–",sub:lastOf("temp")?timeSince(lastOf("temp").timestamp):"未計測",color:"#FF8C8C",emoji:"🌡️"},
@@ -1298,11 +1308,13 @@ export default function BabyTracker() {
                           color:done?"white":"#5A4A4A",transform:done?"scale(0.94)":"scale(1)",boxShadow:done?"none":"0 2px 0 "+item.color+"66"}}>
                         <span style={{fontSize:wide?46:24,lineHeight:1}}>{item.emoji}</span>
                         <span style={{fontSize:wide?22:12,fontWeight:900,marginTop:wide?8:3}}>{item.label}</span>
-                        {(item.key==="milk"||item.key==="pumped")&&<span style={{fontSize:wide?16:9,opacity:.7,fontWeight:600}}>ml選択</span>}
-                        {item.key!=="milk"&&item.key!=="pumped"&&(
+                        {item.key==="milk"&&<span style={{fontSize:wide?16:9,opacity:.7,fontWeight:600}}>ml選択</span>}
+                        {item.key!=="milk"&&(
                           item.key==="breastfeed"&&bfTimer
                             ? <span style={{fontSize:wide?16:10,fontWeight:900,color:done?"white":"#E2688F"}}>⏱ {fmtClock(Date.now()-bfTimer.start)}</span>
-                            : <span style={{fontSize:wide?16:9,opacity:.6,fontWeight:600}}>{lastOf(item.key)?timeSince(lastOf(item.key).timestamp):"未記録"}</span>
+                            : (item.key==="breastfeed"||item.key==="pumped")
+                              ? <span style={{fontSize:wide?16:9,opacity:.6,fontWeight:600}}>{feedSince||"未記録"}</span>
+                              : <span style={{fontSize:wide?16:9,opacity:.6,fontWeight:600}}>{lastOf(item.key)?timeSince(lastOf(item.key).timestamp):"未記録"}</span>
                         )}
                       </button>
                     );
