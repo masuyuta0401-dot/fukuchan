@@ -285,10 +285,10 @@ function gasPost(body) {
     .catch(e => console.log("GAS error:", e));
 }
 
-const APP_VERSION = "v6.6";
+const APP_VERSION = "v6.7";
 // 千隼くんの誕生日（年, 月, 日）
 const BIRTHDAY = [2026, 9, 25];
-// 生まれた日を1日目として数える
+// 生まれた日は含めずに数える（誕生日当日=0、翌日=1）
 const ageInfo = () => {
   const [by, bm, bd] = BIRTHDAY;
   const now = new Date();
@@ -300,7 +300,7 @@ const ageInfo = () => {
   if (today.getDate() < bd) months -= 1;
   const anchor = new Date(by, bm-1+months, bd);
   const days = Math.round((today - anchor) / 86400000);
-  return { day: diff+1, months, days };
+  return { day: diff, months, days };
 };
 
 // ─── Storage keys ───────────────────────────────────────────────
