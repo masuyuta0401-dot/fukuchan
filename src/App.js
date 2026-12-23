@@ -285,7 +285,23 @@ function gasPost(body) {
     .catch(e => console.log("GAS error:", e));
 }
 
-const APP_VERSION = "v6.2";
+const APP_VERSION = "v6.3";
+// 千隼くんの誕生日（年, 月, 日）
+const BIRTHDAY = [2026, 9, 25];
+// 生まれた日を1日目として数える
+const ageInfo = () => {
+  const [by, bm, bd] = BIRTHDAY;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const birth = new Date(by, bm-1, bd);
+  const diff = Math.round((today - birth) / 86400000);
+  if (diff < 0) return null;
+  let months = (today.getFullYear()-by)*12 + (today.getMonth()-(bm-1));
+  if (today.getDate() < bd) months -= 1;
+  const anchor = new Date(by, bm-1+months, bd);
+  const days = Math.round((today - anchor) / 86400000);
+  return { day: diff+1, months, days };
+};
 
 // ─── Storage keys ───────────────────────────────────────────────
 const SK = "bt_records";
@@ -1101,7 +1117,11 @@ export default function BabyTracker() {
         <div style={{...st.headerIn,maxWidth:wide?"none":520,padding:wide?"20px 28px":"10px 12px",
           ...(wide?{}:{flexDirection:"column",alignItems:"stretch",gap:8})}}>
           <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}}>
-            <span style={{...st.logo,fontSize:wide?34:21,whiteSpace:"nowrap",flexShrink:0,fontFamily:"'Hiragino Maru Gothic ProN','Hiragino Sans','Noto Sans JP',sans-serif"}}>🐥 千隼くん <span style={{fontSize:wide?12:10,color:"rgba(255,255,255,.75)",fontWeight:500}}>{APP_VERSION}</span></span>
+            <span style={{...st.logo,fontSize:wide?34:21,whiteSpace:"nowrap",flexShrink:0,fontFamily:"'Hiragino Maru Gothic ProN','Hiragino Sans','Noto Sans JP',sans-serif"}}>🐥 千隼くん{(()=>{ const a=ageInfo(); return a&&(
+              <span style={{marginLeft:wide?12:6,marginRight:wide?8:4,padding:wide?"4px 14px":"2px 8px",borderRadius:999,background:"rgba(255,255,255,.3)",color:"white",fontSize:wide?18:12,fontWeight:800,verticalAlign:"middle",letterSpacing:0}}>
+                {wide?`生後${a.day}日目（${a.months}ヶ月${a.days}日）`:`${a.day}日目`}
+              </span>
+            ); })()} <span style={{fontSize:wide?12:10,color:"rgba(255,255,255,.75)",fontWeight:500}}>{APP_VERSION}</span></span>
             {wide?(
               <div style={{display:"flex",alignItems:"center",gap:14}}>
                 <nav style={{...st.nav,padding:4}}>
