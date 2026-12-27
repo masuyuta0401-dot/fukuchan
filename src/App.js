@@ -285,7 +285,7 @@ function gasPost(body) {
     .catch(e => console.log("GAS error:", e));
 }
 
-const APP_VERSION = "v6.7";
+const APP_VERSION = "v6.8";
 // 千隼くんの誕生日（年, 月, 日）
 const BIRTHDAY = [2026, 9, 25];
 // 生まれた日は含めずに数える（誕生日当日=0、翌日=1）
@@ -582,6 +582,7 @@ export default function BabyTracker() {
   const [justDone, setJustDone] = useState(null);
   const [alerts, setAlerts]     = useState({});
   const [otherModal, setOtherModal] = useState(false);
+  const [delAsk, setDelAsk] = useState(null); // { kind:"record"|"sleep", id, emoji, text, when }
   const [allMemos, setAllMemos] = useState([]);
   const [allMemosLoading, setAllMemosLoading] = useState(false);
   const [weanModal, setWeanModal] = useState(false);
@@ -1014,6 +1015,23 @@ export default function BabyTracker() {
     deleteMemoImage(url);
   };
 
+  const askDel = (item) => {
+    const when = `${fmtDate(item.timestamp)} ${fmt(item.timestamp)}`;
+    if(item.itemType==="sleep_start"){
+      setDelAsk({ kind:"sleep", id:item.sessionId, emoji:"😴", text:"就寝（起床の記録も一緒に消えます）", when });
+      return;
+    }
+    const it = itemByKey(item.key);
+    const extra = item.ml!=null ? ` ${item.ml}ml` : item.value!=null ? ` ${item.value}${item.unit||""}` : "";
+    setDelAsk({ kind:"record", id:item.id, emoji:it.emoji, text:`${it.label}${extra}`, when });
+  };
+  const confirmDel = () => {
+    const d = delAsk;
+    setDelAsk(null);
+    if(!d) return;
+    if(d.kind==="sleep") delSleep(d.id); else delRecord(d.id);
+  };
+
   const delMemo = async(m) => {
     if(!confirm("このメモを削除しますか？")) return;
     setMemos(prev=>prev.filter(x=>x.id!==m.id));
@@ -1402,7 +1420,7 @@ export default function BabyTracker() {
                     </span>
                     <OpTag label={item.operator}/>
                     <span style={{fontSize:wide?15:12,color:"#888",whiteSpace:"nowrap",minWidth:wide?60:44,textAlign:"right"}}>{fmtDate(item.timestamp)==="今日"?fmt(item.timestamp):`${fmtDate(item.timestamp)} ${fmt(item.timestamp)}`}</span>
-                    <button onClick={()=>isS?delSleep(item.sessionId):(!isE&&delRecord(item.id))} style={{...st.delBtn,visibility:isE?"hidden":"visible"}}>×</button>
+                    <button onClick={()=>{ if(!isE) askDel(item); }} style={{...st.delBtn,visibility:isE?"hidden":"visible"}}>×</button>
                   </div>
                 );
               })}
@@ -1472,7 +1490,7 @@ export default function BabyTracker() {
                           <span style={st.rowTime}>{fmt(item.timestamp)}</span>
                           <OpTag label={item.operator}/>
                         </div>
-                        <button onClick={()=>delRecord(item.id)} style={st.delBtn}>×</button>
+                        <button onClick={()=>askDel(item)} style={st.delBtn}>×</button>
                       </div>
                     );
                   }
@@ -1485,7 +1503,7 @@ export default function BabyTracker() {
                           <span style={st.rowTime}>{fmt(item.timestamp)}</span>
                           <OpTag label={item.operator}/>
                         </div>
-                        <button onClick={()=>delSleep(item.sessionId)} style={st.delBtn}>×</button>
+                        <button onClick={()=>askDel(item)} style={st.delBtn}>×</button>
                       </div>
                     );
                   }
@@ -2261,6 +2279,21 @@ export default function BabyTracker() {
               {vacSel.length>0?`${vacSel.length}種類を記録する`:"記録する"}
             </button>
             <button onClick={()=>setVacModal(false)} style={st.cancelBtn}>キャンセル</button>
+          </div>
+        </div>
+      )}
+      {delAsk&&(
+        <div style={{...ovl,alignItems:"center",zIndex:60}} onClick={()=>setDelAsk(null)}>
+          <div style={{...mdl,gap:14,borderRadius:24,maxWidth:wide?480:340,width:"88%",padding:wide?28:22,margin:"0 auto"}} onClick={e=>e.stopPropagation()}>
+            <div style={{...mTitle,color:"#D9534F"}}>本当に消しますか？</div>
+            <div style={{background:"#F4FAFE",borderRadius:14,padding:wide?"14px 16px":"12px 14px",display:"flex",flexDirection:"column",alignItems:"center",gap:4,textAlign:"center"}}>
+              <span style={{fontSize:wide?20:16,fontWeight:900,color:"#4A5A65"}}>{delAsk.emoji} {delAsk.text}</span>
+              <span style={{fontSize:wide?15:13,fontWeight:700,color:"#9BACB8"}}>{delAsk.when}</span>
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+              <button onClick={()=>setDelAsk(null)} style={{...st.cancelBtn,marginTop:0,fontSize:wide?19:16,padding:wide?16:14}}>いいえ</button>
+              <button onClick={confirmDel} style={{...st.submitBtn,background:"#E2605B",fontSize:wide?19:16,padding:wide?16:14}}>はい</button>
+            </div>
           </div>
         </div>
       )}
